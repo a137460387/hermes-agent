@@ -2065,6 +2065,10 @@ def mount_spa(application: FastAPI):
 
     application.mount("/assets", StaticFiles(directory=WEB_DIST / "assets"), name="assets")
 
+    @application.get("/")
+    async def serve_spa_root():
+        return _serve_index()
+
     @application.get("/{full_path:path}")
     async def serve_spa(full_path: str):
         file_path = WEB_DIST / full_path
