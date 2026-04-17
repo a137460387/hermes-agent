@@ -66,6 +66,7 @@ from model_tools import (
     handle_function_call,
     check_toolset_requirements,
 )
+from tools.registry import registry
 from tools.terminal_tool import cleanup_vm, get_active_env, is_persistent_env
 from tools.tool_result_storage import maybe_persist_tool_result, enforce_turn_budget
 from tools.interrupt import set_interrupt as _set_interrupt
@@ -211,28 +212,6 @@ class IterationBudget:
             return max(0, self.max_total - self._used)
 
 
-# Tools that must never run concurrently (interactive / user-facing).
-# When any of these appear in a batch, we fall back to sequential execution.
-_NEVER_PARALLEL_TOOLS = frozenset({"clarify"})
-
-# Read-only tools with no shared mutable session state.
-_PARALLEL_SAFE_TOOLS = frozenset({
-    "ha_get_state",
-    "ha_list_entities",
-    "ha_list_services",
-    "read_file",
-    "search_files",
-    "session_search",
-    "skill_view",
-    "skills_list",
-    "vision_analyze",
-    "web_extract",
-    "web_search",
-})
-
-# File tools can run concurrently when they target independent paths.
-_PATH_SCOPED_TOOLS = frozenset({"read_file", "write_file", "patch"})
-
 # Maximum number of concurrent worker threads for parallel tool execution.
 _MAX_TOOL_WORKERS = 8
 
@@ -269,13 +248,14 @@ def _should_parallelize_tool_batch(tool_calls) -> bool:
     if len(tool_calls) <= 1:
         return False
 
-    tool_names = [tc.function.name for tc in tool_calls]
-    if any(name in _NEVER_PARALLEL_TOOLS for name in tool_names):
-        return False
-
     reserved_paths: list[Path] = []
     for tool_call in tool_calls:
         tool_name = tool_call.function.name
+        tool_entry = registry.get_entry(tool_name)
+        if tool_entry is None:
+            return False
+        if tool_entry.never_parallel:
+            return False
         try:
             function_args = json.loads(tool_call.function.arguments)
         except Exception:
@@ -293,27 +273,26 @@ def _should_parallelize_tool_batch(tool_calls) -> bool:
             )
             return False
 
-        if tool_name in _PATH_SCOPED_TOOLS:
-            scoped_path = _extract_parallel_scope_path(tool_name, function_args)
-            if scoped_path is None:
-                return False
+        scoped_path = _extract_parallel_scope_path(tool_name, function_args)
+        if scoped_path is not None:
             if any(_paths_overlap(scoped_path, existing) for existing in reserved_paths):
                 return False
             reserved_paths.append(scoped_path)
             continue
 
-        if tool_name not in _PARALLEL_SAFE_TOOLS:
+        if not tool_entry.parallel_safe:
             return False
 
     return True
 
 
 def _extract_parallel_scope_path(tool_name: str, function_args: dict) -> Path | None:
-    """Return the normalized file target for path-scoped tools."""
-    if tool_name not in _PATH_SCOPED_TOOLS:
+    """Return the normalized resource scope for tools with a path-like scope arg."""
+    scope_arg = registry.get_parallel_scope_arg(tool_name)
+    if not scope_arg:
         return None
 
-    raw_path = function_args.get("path")
+    raw_path = function_args.get(scope_arg)
     if not isinstance(raw_path, str) or not raw_path.strip():
         return None
 

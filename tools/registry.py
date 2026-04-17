@@ -79,12 +79,14 @@ class ToolEntry:
     __slots__ = (
         "name", "toolset", "schema", "handler", "check_fn",
         "requires_env", "is_async", "description", "emoji",
-        "max_result_size_chars",
+        "max_result_size_chars", "parallel_safe", "parallel_scope_arg",
+        "never_parallel",
     )
 
     def __init__(self, name, toolset, schema, handler, check_fn,
                  requires_env, is_async, description, emoji,
-                 max_result_size_chars=None):
+                 max_result_size_chars=None, parallel_safe=False,
+                 parallel_scope_arg=None, never_parallel=False):
         self.name = name
         self.toolset = toolset
         self.schema = schema
@@ -95,6 +97,9 @@ class ToolEntry:
         self.description = description
         self.emoji = emoji
         self.max_result_size_chars = max_result_size_chars
+        self.parallel_safe = parallel_safe
+        self.parallel_scope_arg = parallel_scope_arg
+        self.never_parallel = never_parallel
 
 
 class ToolRegistry:
@@ -185,6 +190,9 @@ class ToolRegistry:
         description: str = "",
         emoji: str = "",
         max_result_size_chars: int | float | None = None,
+        parallel_safe: bool = False,
+        parallel_scope_arg: str | None = None,
+        never_parallel: bool = False,
     ):
         """Register a tool.  Called at module-import time by each tool file."""
         with self._lock:
@@ -222,6 +230,9 @@ class ToolRegistry:
                 description=description or schema.get("description", ""),
                 emoji=emoji,
                 max_result_size_chars=max_result_size_chars,
+                parallel_safe=parallel_safe,
+                parallel_scope_arg=parallel_scope_arg,
+                never_parallel=never_parallel,
             )
             if check_fn and toolset not in self._toolset_checks:
                 self._toolset_checks[toolset] = check_fn
@@ -348,6 +359,19 @@ class ToolRegistry:
     def get_tool_to_toolset_map(self) -> Dict[str, str]:
         """Return ``{tool_name: toolset_name}`` for every registered tool."""
         return {entry.name: entry.toolset for entry in self._snapshot_entries()}
+
+    def get_parallel_safe_tool_names(self) -> List[str]:
+        """Return sorted tool names that may run concurrently."""
+        return sorted(entry.name for entry in self._snapshot_entries() if entry.parallel_safe)
+
+    def get_never_parallel_tool_names(self) -> List[str]:
+        """Return sorted tool names that must always run sequentially."""
+        return sorted(entry.name for entry in self._snapshot_entries() if entry.never_parallel)
+
+    def get_parallel_scope_arg(self, name: str) -> Optional[str]:
+        """Return the args key that defines a tool's parallel resource scope."""
+        entry = self.get_entry(name)
+        return entry.parallel_scope_arg if entry else None
 
     def is_toolset_available(self, toolset: str) -> bool:
         """Check if a toolset's requirements are met.

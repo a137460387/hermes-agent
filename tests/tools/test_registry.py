@@ -414,6 +414,56 @@ class TestEntryLookup:
         assert reg.get_entry("missing") is None
 
 
+class TestParallelMetadata:
+    def test_register_stores_parallel_metadata_on_entry(self):
+        reg = ToolRegistry()
+        reg.register(
+            name="write_file",
+            toolset="file",
+            schema=_make_schema("write_file"),
+            handler=_dummy_handler,
+            parallel_safe=True,
+            parallel_scope_arg="path",
+        )
+
+        entry = reg.get_entry("write_file")
+        assert entry is not None
+        assert entry.parallel_safe is True
+        assert entry.parallel_scope_arg == "path"
+        assert entry.never_parallel is False
+
+    def test_registry_summarizes_parallel_metadata_across_tools(self):
+        reg = ToolRegistry()
+        reg.register(
+            name="clarify",
+            toolset="core",
+            schema=_make_schema("clarify"),
+            handler=_dummy_handler,
+            never_parallel=True,
+        )
+        reg.register(
+            name="search_files",
+            toolset="file",
+            schema=_make_schema("search_files"),
+            handler=_dummy_handler,
+            parallel_safe=True,
+        )
+        reg.register(
+            name="write_file",
+            toolset="file",
+            schema=_make_schema("write_file"),
+            handler=_dummy_handler,
+            parallel_safe=True,
+            parallel_scope_arg="path",
+        )
+
+        assert reg.get_never_parallel_tool_names() == ["clarify"]
+        assert reg.get_parallel_safe_tool_names() == ["search_files", "write_file"]
+        assert reg.get_parallel_scope_arg("write_file") == "path"
+        assert reg.get_parallel_scope_arg("search_files") is None
+        assert reg.get_parallel_scope_arg("missing") is None
+
+
 class TestSecretCaptureResultContract:
     def test_secret_request_result_does_not_include_secret_value(self):
         result = {

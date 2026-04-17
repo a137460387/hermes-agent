@@ -135,7 +135,9 @@ registry.register(
     handler=lambda args, **kw: clarify_tool(
         question=args.get("question", ""),
         choices=args.get("choices"),
-        callback=kw.get("callback")),
+        callback=kw.get("callback"),
+    ),
     check_fn=check_clarify_requirements,
     emoji="❓",
+    never_parallel=True,
 )
